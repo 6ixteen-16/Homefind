@@ -2,12 +2,53 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="refresh" content="0; url=properties.html">
-    <title>Properties - Homefind</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tenant Dashboard | Homefind</title>
+    <link rel="stylesheet" href="style.css">
+    <style>
+        body{background:#eef4f1}.tenant-nav{background:#173b35;color:#fff;padding:1rem 4%;display:flex;justify-content:space-between;align-items:center}.tenant-nav a{color:#d8eee5;text-decoration:none;font-weight:700}.tenant-main{max-width:1200px;margin:auto;padding:2rem 4%}.tenant-main h1{color:#173b35}.panels{display:grid;grid-template-columns:1fr 1fr;gap:1.25rem}.panel{background:#fff;border:1px solid #d8e5df;border-radius:14px;padding:1.25rem}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.7rem;border-bottom:1px solid #e8efeb}th{font-size:.75rem;text-transform:uppercase;color:#6b817b}.status{display:inline-flex;padding:.25rem .55rem;border-radius:999px;background:#e2f2e9;color:#24704d;font-size:.75rem;font-weight:700}.status-requested{background:#fef3e2;color:#b45309}.status-confirmed{background:#dbeafe;color:#1d4ed8}.status-completed{background:#e2f2e9;color:#24704d}.status-cancelled{background:#fce8e8;color:#9b1c1c}.status-new{background:#e2f2e9;color:#24704d}.btn{border:0;border-radius:6px;padding:.45rem .7rem;background:#7c2d2d;color:#fff;font-weight:700;cursor:pointer}.empty{color:#78908a}@media(max-width:850px){.panels{grid-template-columns:1fr}}
+    </style>
 </head>
 <body>
-    <script>
-        window.location.replace('properties.html');
-    </script>
+<nav class="tenant-nav"><a href="/">HOMEFIND / TENANT</a><div><a href="/properties.html">Browse Properties</a> &nbsp; <a href="#" id="logout">Log out</a></div></nav>
+<main class="tenant-main">
+    <h1 id="welcome">Tenant Dashboard</h1>
+    <div class="panels">
+        <section class="panel"><h2>My Viewing Requests</h2><p style="color:#6b817b;margin-top:-.5rem;">Status updates automatically when the owner or agent responds.</p><div id="viewings" class="table-wrap" aria-live="polite">Loading...</div></section>
+        <section class="panel"><h2>My Inquiries</h2><div id="inquiries" class="table-wrap">Loading...</div></section>
+    </div>
+</main>
+<script src="esc.js"></script>
+<script>
+const token=localStorage.getItem('auth_token');
+if(!token)location.href='login.html';
+const headers={Authorization:'Bearer '+token};
+let viewingLoadInProgress=false;
+function viewingStatusLabel(status){
+ const labels={Requested:'Awaiting confirmation',Confirmed:'Confirmed',Completed:'Completed',Cancelled:'Cancelled'};
+ return labels[status]||status;
+}
+async function loadViewings(){
+ const el=document.getElementById('viewings');
+ if(viewingLoadInProgress)return;
+ viewingLoadInProgress=true;
+ try{const r=await fetch('/api/tenant/viewings',{headers,cache:'no-store'});const d=await r.json();if(r.status===401||r.status===403){localStorage.removeItem('auth_token');location.href='login.html';return}if(!r.ok||d.status!=='success')throw new Error(d.detail||d.message||'Could not load viewings');
+ if(!d.data.length){el.innerHTML='<p class="empty">No viewing requests yet. Open a property to schedule one.</p>';return}
+ el.innerHTML=`<table><thead><tr><th>Property</th><th>Unit</th><th>Date</th><th>Time</th><th>Confirmation status</th><th>Action</th></tr></thead><tbody>${d.data.map(v=>`<tr><td>${esc(v.property_name)}</td><td>${esc(v.unit_number)}</td><td>${esc(v.viewing_date)}</td><td>${esc(v.viewing_time)}</td><td><span class="status status-${esc(v.status.toLowerCase())}">${esc(viewingStatusLabel(v.status))}</span></td><td>${['Requested','Confirmed'].includes(v.status)?`<button class="btn" data-cancel="${esc(v.viewing_id)}">Cancel</button>`:'&mdash;'}</td></tr>`).join('')}</tbody></table>`;
+ el.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=async()=>{if(!confirm('Cancel this viewing request?'))return;const rr=await fetch(`/api/tenant/viewings/${encodeURIComponent(b.dataset.cancel)}/cancel`,{method:'PUT',headers});const dd=await rr.json();if(!rr.ok||dd.status!=='success'){alert(dd.detail||dd.message||'Could not cancel viewing');return}await loadViewings()});
+ }catch(e){el.innerHTML=`<p class="empty">${esc(e.message)}</p>`}
+ finally{viewingLoadInProgress=false}
+}
+async function load(){
+ const r=await fetch('/api/tenant/overview',{headers});const d=await r.json();if(r.status===401||r.status===403){localStorage.removeItem('auth_token');location.href='login.html';return}if(d.status!=='success')throw new Error(d.detail||d.message||'Could not load dashboard');
+ document.getElementById('welcome').textContent=`Welcome, ${d.data.profile.name}`;
+ const rows=d.data.inquiries||[];document.getElementById('inquiries').innerHTML=rows.length?`<table><thead><tr><th>Property</th><th>Message</th><th>Status</th></tr></thead><tbody>${rows.map(i=>`<tr><td>${esc(i.property_name||'General enquiry')}</td><td>${esc(i.message)}</td><td><span class="status status-new">${esc(i.status)}</span></td></tr>`).join('')}</tbody></table>`:'<p class="empty">No inquiries submitted yet.</p>';
+}
+document.getElementById('logout').onclick=e=>{e.preventDefault();localStorage.removeItem('auth_token');localStorage.removeItem('auth_role');fetch('/api/logout',{method:'POST',headers}).finally(()=>location.href='login.html')};
+load().catch(e=>document.getElementById('inquiries').innerHTML=`<p class="empty">${esc(e.message)}</p>`);loadViewings();
+window.addEventListener('focus',loadViewings);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadViewings()});
+window.setInterval(()=>{if(!document.hidden)loadViewings()},15000);
+</script>
 </body>
 </html>

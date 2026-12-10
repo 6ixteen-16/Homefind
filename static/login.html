@@ -70,6 +70,9 @@
                     if (result.token) {
                         localStorage.setItem('auth_token', result.token);
                     }
+                    if (result.role) {
+                        localStorage.setItem('auth_role', result.role);
+                    }
                     window.location.href = result.redirect;
                 } else if (result.status === 'error') {
                     // Show error

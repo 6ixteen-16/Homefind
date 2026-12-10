@@ -102,6 +102,30 @@
                         </div>
                         <button type="submit" class="btn-primary" id="btn-submit-inq" style="padding: .75rem; border: none; font-size: 1rem; font-weight: 700; cursor: pointer;">Send Inquiry</button>
                     </form>
+
+                    <div style="border-top:1px solid #d8e2e6;margin-top:1.5rem;padding-top:1.25rem;">
+                        <h3 style="margin-top:0;color:#25445a;">Schedule a Viewing</h3>
+                        <p style="color:var(--text-muted);font-size:.9rem;margin-bottom:1rem;">Choose an available unit and request a date and time.</p>
+                        <div id="viewing-success" style="display:none;background:#d1fae5;color:#065f46;padding:.8rem;border-radius:6px;margin-bottom:.8rem;"></div>
+                        <div id="viewing-error" style="display:none;background:#fee2e2;color:#dc2626;padding:.8rem;border-radius:6px;margin-bottom:.8rem;"></div>
+                        <form id="viewing-form" style="display:flex;flex-direction:column;gap:.75rem;">
+                            <div>
+                                <label style="display:block;font-size:.85rem;font-weight:600;margin-bottom:.3rem;color:#4e6875;">Unit</label>
+                                <select id="viewing-unit" required style="width:100%;padding:.65rem;border:1px solid #d8e2e6;border-radius:6px;"></select>
+                            </div>
+                            <div style="display:grid;grid-template-columns:1fr 1fr;gap:.75rem;">
+                                <div>
+                                    <label style="display:block;font-size:.85rem;font-weight:600;margin-bottom:.3rem;color:#4e6875;">Date</label>
+                                    <input type="date" id="viewing-date" required style="width:100%;padding:.65rem;border:1px solid #d8e2e6;border-radius:6px;box-sizing:border-box;">
+                                </div>
+                                <div>
+                                    <label style="display:block;font-size:.85rem;font-weight:600;margin-bottom:.3rem;color:#4e6875;">Time</label>
+                                    <input type="time" id="viewing-time" required style="width:100%;padding:.65rem;border:1px solid #d8e2e6;border-radius:6px;box-sizing:border-box;">
+                                </div>
+                            </div>
+                            <button type="submit" class="btn-primary" id="btn-schedule-viewing" style="padding:.75rem;border:none;font-size:1rem;font-weight:700;cursor:pointer;">Request Viewing</button>
+                        </form>
+                    </div>
                 </div>
             </div>
         </div>
@@ -190,6 +214,15 @@
                                 </div>
                             `).join('') 
                             : '<p style="color:var(--text-muted); font-size:.9rem;">Unit details not listed.</p>';
+
+                        const availableUnits = (p.units || []).filter(unit => unit.availability_status === 'Available');
+                        const unitSelect = document.getElementById('viewing-unit');
+                        unitSelect.innerHTML = availableUnits.length
+                            ? availableUnits.map(unit => `<option value="${esc(unit.unit_number)}">Unit ${esc(unit.unit_number)} - ${esc(unit.bedrooms || 0)} beds</option>`).join('')
+                            : '<option value="">No available units</option>';
+                        unitSelect.disabled = availableUnits.length === 0;
+                        document.getElementById('btn-schedule-viewing').disabled = availableUnits.length === 0;
+                        document.getElementById('viewing-date').min = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0];
                         
                         document.getElementById('form-prop-id').value = p.property_id;
                         
@@ -250,6 +283,43 @@
                 document.getElementById('inquiry-error').style.display = 'block';
                 document.getElementById('inquiry-error').innerText = 'Failed to connect to the server.';
             });
+        });
+
+        document.getElementById('viewing-form').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            const success = document.getElementById('viewing-success');
+            const error = document.getElementById('viewing-error');
+            const btn = document.getElementById('btn-schedule-viewing');
+            success.style.display = 'none';
+            error.style.display = 'none';
+            btn.disabled = true;
+
+            try {
+                const response = await fetch('/api/tenant/viewings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+                    body: JSON.stringify({
+                        property_id: document.getElementById('form-prop-id').value,
+                        unit_number: document.getElementById('viewing-unit').value,
+                        viewing_date: document.getElementById('viewing-date').value,
+                        viewing_time: document.getElementById('viewing-time').value
+                    })
+                });
+                const result = await response.json();
+                if (response.ok && result.status === 'success') {
+                    success.textContent = 'Viewing request submitted. The owner or agent can confirm or cancel it.';
+                    success.style.display = 'block';
+                    document.getElementById('viewing-form').reset();
+                } else {
+                    error.textContent = result.detail || result.message || 'Could not schedule the viewing.';
+                    error.style.display = 'block';
+                }
+            } catch (err) {
+                error.textContent = 'Failed to connect to the server.';
+                error.style.display = 'block';
+            } finally {
+                btn.disabled = document.getElementById('viewing-unit').disabled;
+            }
         });
     </script>
 </body>

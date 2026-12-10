@@ -221,8 +221,40 @@
             ? `<table><thead><tr><th>Property</th><th>Location</th><th>Listing status</th><th>Views</th></tr></thead><tbody>${data.properties.map(p => `<tr><td>${esc(p.property_name)}</td><td>${esc(p.city)}</td><td><span class="${lstatusClass(p.property_status)}" title="${esc(p.property_status)}">${lstatusLabel(p.property_status)}</span></td><td>${p.views || 0}</td></tr>`).join('')}</tbody></table>`
             : '<p class="empty">No listings submitted yet. Use the form above to add one.</p>';
         document.getElementById('inquiries').innerHTML = data.inquiries.length
-            ? `<table><thead><tr><th>Property</th><th>From</th><th>Status</th></tr></thead><tbody>${data.inquiries.map(i => `<tr><td>${esc(i.property_name)}</td><td>${esc(i.email)}</td><td><span class="status">${esc(i.status)}</span></td></tr>`).join('')}</tbody></table>`
+            ? `<table><thead><tr><th>Property</th><th>From</th><th>Message</th><th>Status</th><th>Actions</th></tr></thead><tbody>${data.inquiries.map(i => {
+                const subject = encodeURIComponent(i.property_name ? `Re: Inquiry about ${i.property_name}` : 'Re: Your Inquiry to Homefind');
+                const body = encodeURIComponent(`Dear ${i.name || 'there'},\n\nThank you for your enquiry.\n\n`);
+                const actions = i.status === 'NEW'
+                    ? `<button class="btn-sm btn-confirm" data-inquiry-id="${esc(i.inquiry_id)}" data-status="IN_PROGRESS">Start</button>`
+                    : i.status === 'IN_PROGRESS'
+                    ? `<button class="btn-sm btn-confirm" data-inquiry-id="${esc(i.inquiry_id)}" data-status="RESOLVED">Resolve</button>`
+                    : '';
+                const closeAction = i.status !== 'CLOSED'
+                    ? `<button class="btn-sm btn-cancel" data-inquiry-id="${esc(i.inquiry_id)}" data-status="CLOSED">Close</button>`
+                    : '';
+                return `<tr>
+                    <td>${esc(i.property_name || 'General enquiry')}</td>
+                    <td>${esc(i.name)}<br><a href="mailto:${esc(i.email)}">${esc(i.email)}</a>${i.phone ? `<br>${esc(i.phone)}` : ''}</td>
+                    <td style="max-width:280px">${esc(i.message)}</td>
+                    <td><span class="status">${esc(i.status)}</span></td>
+                    <td><a class="btn-sm" style="display:inline-block;text-decoration:none" href="mailto:${encodeURIComponent(i.email)}?subject=${subject}&body=${body}">Reply</a>${actions}${closeAction}</td>
+                </tr>`;
+            }).join('')}</tbody></table>`
             : '<p class="empty">No enquiries yet.</p>';
+
+        document.querySelectorAll('#inquiries button[data-inquiry-id]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                try {
+                    const r = await fetch(`/api/owner/inquiries/${encodeURIComponent(btn.dataset.inquiryId)}/status`, {
+                        method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ status: btn.dataset.status })
+                    });
+                    const d = await r.json();
+                    if (!r.ok || d.status !== 'success') throw new Error(d.detail || d.message || 'Update failed');
+                    await load();
+                } catch (e) { alert(e.message); }
+            });
+        });
     }
 
     document.getElementById('verification-form').addEventListener('submit', async event => {

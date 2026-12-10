@@ -13,6 +13,8 @@
         .btn-clear:hover { background: #dcd0bf; }
         .btn-logout { background: #25445a; color: #fff; border: none; padding: .5rem 1rem; border-radius: 6px; cursor: pointer; font-weight: 700; }
         .btn-logout:hover { background: #1a3243; }
+        .btn-portal { display: inline-block; background: #c66b3d; color: #fff; padding: .5rem 1rem; border-radius: 6px; text-decoration: none; font-weight: 700; }
+        .btn-portal:hover { background: #a9522e; }
         .card-details-pills { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; font-size: .85rem; color: #4e6875; }
         .card-details-pills span { background: #f0f4f6; padding: .2rem .5rem; border-radius: 4px; }
         @media(max-width: 800px) { .filter-grid { grid-template-columns: 1fr 1fr; } }
@@ -26,6 +28,7 @@
         <a href="properties.html" class="logo">Homefind</a>
         <div style="display: flex; align-items: center; gap: 1rem;">
             <span id="user-badge" style="font-size: .9rem; color: var(--text-muted);">Signed in</span>
+            <a href="tenant_portal.html" class="btn-portal">Tenant Portal</a>
             <button id="btn-logout" class="btn-logout" type="button">Log Out</button>
         </div>
     </nav>

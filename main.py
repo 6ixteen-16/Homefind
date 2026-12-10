@@ -1518,7 +1518,8 @@ def get_owner_overview(owner: dict = Depends(get_owner_user)):
             if property_row.get('created_at'):
                 property_row['created_at'] = str(property_row['created_at'])
         cursor.execute("""
-            SELECT i.inquiry_id, i.name, i.email, i.message, i.status, i.created_at, p.property_name
+            SELECT i.inquiry_id, i.property_id, i.name, i.email, i.phone, i.message,
+                   i.status, i.created_at, p.property_name
             FROM inquiry i JOIN property p ON p.property_id = i.property_id
             WHERE p.owner_id = %s ORDER BY i.created_at DESC LIMIT 20
         """, (profile['owner_id'],))
@@ -1534,6 +1535,53 @@ def get_owner_overview(owner: dict = Depends(get_owner_user)):
             if document.get('verified_at'):
                 document['verified_at'] = str(document['verified_at'])
         return {"status": "success", "data": {"profile": profile, "properties": properties, "inquiries": inquiries, "documents": documents}}
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.put("/api/owner/inquiries/{inquiry_id}/status")
+async def update_owner_inquiry_status(inquiry_id: str, request: Request,
+                                     owner: dict = Depends(get_owner_user)):
+    """Allow an owner to manage only inquiries submitted for their properties."""
+    data = await read_json_object(request)
+    if data is None:
+        return err("Invalid request.")
+    new_status = (data.get("status") or "").upper()
+    if new_status == "READ":
+        new_status = "IN_PROGRESS"
+    allowed = {"IN_PROGRESS", "RESOLVED", "CLOSED"}
+    if new_status not in allowed:
+        return err("Status must be one of: IN_PROGRESS, RESOLVED, CLOSED.")
+
+    conn = get_db_connection()
+    if not conn:
+        raise HTTPException(status_code=503, detail="Database connection failed")
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT owner_id FROM owner WHERE user_id = %s", (owner["user_id"],))
+        profile = cursor.fetchone()
+        if not profile:
+            raise HTTPException(status_code=404, detail="Owner profile not found")
+        cursor.execute("""
+            SELECT i.inquiry_id, i.status AS old_status
+            FROM inquiry i JOIN property p ON p.property_id = i.property_id
+            WHERE i.inquiry_id = %s AND p.owner_id = %s
+        """, (inquiry_id, profile["owner_id"]))
+        row = cursor.fetchone()
+        if not row:
+            raise HTTPException(status_code=403, detail="Inquiry not found or access denied")
+        cursor.execute("UPDATE inquiry SET status=%s WHERE inquiry_id=%s", (new_status, inquiry_id))
+        conn.commit()
+        log_audit_action(owner["user_id"], "UPDATE_INQUIRY_STATUS", "inquiry",
+                         inquiry_id, row["old_status"], new_status, request.client.host)
+        return {"status": "success", "inquiry_id": inquiry_id, "new_status": new_status}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as exc:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail="Could not update inquiry status") from exc
     finally:
         cursor.close()
         conn.close()
@@ -1651,12 +1699,62 @@ def get_tenant_viewings(tenant: dict = Depends(get_tenant_user)):
         cursor.close()
         conn.close()
 
+
+@app.put("/api/tenant/viewings/{viewing_id}/cancel")
+def cancel_tenant_viewing(viewing_id: str, request: Request,
+                          tenant: dict = Depends(get_tenant_user)):
+    """Allow a tenant to cancel a viewing they requested."""
+    conn = get_db_connection()
+    if not conn:
+        raise HTTPException(status_code=503, detail="Database connection failed")
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT tenant_id FROM tenant WHERE user_id = %s", (tenant["user_id"],))
+        profile = cursor.fetchone()
+        if not profile:
+            raise HTTPException(status_code=404, detail="Tenant profile not found")
+        cursor.execute("""
+            SELECT viewing_id, status AS old_status
+            FROM viewing WHERE viewing_id = %s AND tenant_id = %s
+        """, (viewing_id, profile["tenant_id"]))
+        row = cursor.fetchone()
+        if not row:
+            raise HTTPException(status_code=403, detail="Viewing not found or access denied")
+        if row["old_status"] in ("Completed", "Cancelled"):
+            raise HTTPException(status_code=400, detail="This viewing cannot be cancelled")
+        cursor.execute("UPDATE viewing SET status=%s WHERE viewing_id=%s", ("Cancelled", viewing_id))
+        conn.commit()
+        log_audit_action(tenant["user_id"], "CANCEL_VIEWING", "viewing",
+                         viewing_id, row["old_status"], "Cancelled", request.client.host)
+        return {"status": "success", "viewing_id": viewing_id, "new_status": "Cancelled"}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as exc:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail="Could not cancel viewing") from exc
+    finally:
+        cursor.close()
+        conn.close()
+
+
 @app.post("/api/tenant/viewings")
 async def request_tenant_viewing(request: Request, tenant: dict = Depends(get_tenant_user)):
     data = await request.json()
     required = ('property_id', 'unit_number', 'viewing_date', 'viewing_time')
     if any(not data.get(field) for field in required):
         raise HTTPException(status_code=400, detail="Property, unit, date, and time are required")
+
+    try:
+        viewing_at = datetime.datetime.strptime(
+            f"{str(data['viewing_date']).strip()} {str(data['viewing_time']).strip()}",
+            "%Y-%m-%d %H:%M"
+        )
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Use a valid date and time")
+    if viewing_at < datetime.datetime.now():
+        raise HTTPException(status_code=400, detail="Viewing date and time must be in the future")
+
     conn = get_db_connection()
     if not conn:
         raise HTTPException(status_code=503, detail="Database connection failed")
@@ -1678,10 +1776,12 @@ async def request_tenant_viewing(request: Request, tenant: dict = Depends(get_te
         # Guard against duplicate confirmed/pending viewings on the same unit
         cursor.execute("""
             SELECT viewing_id FROM viewing
-            WHERE property_id = %s AND unit_number = %s AND status IN ('pending', 'confirmed')
-        """, (data['property_id'], data['unit_number']))
+            WHERE property_id = %s AND unit_number = %s
+              AND viewing_date = %s AND viewing_time = %s
+              AND status IN ('Requested', 'Confirmed')
+        """, (data['property_id'], data['unit_number'], data['viewing_date'], data['viewing_time']))
         if cursor.fetchone():
-            raise HTTPException(status_code=409, detail="A viewing for this unit is already pending or confirmed")
+            raise HTTPException(status_code=409, detail="This unit already has a viewing requested for that date and time")
         viewing_id = "VIEW_" + uuid.uuid4().hex[:12]
         cursor.execute("""
             INSERT INTO viewing (viewing_id, tenant_id, property_id, unit_number, viewing_date, viewing_time)
